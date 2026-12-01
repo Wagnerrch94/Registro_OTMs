@@ -7,7 +7,7 @@
 <!--
 ══════════════════════════════════════════════════════════════
   BUSCADOR DE OTMs — CÓDIGO FUENTE
-  Versión: 3.29 — Estado "Para Baja" renombrado a "Recomendado para Reposición" (código Rp del Sheet). Anterior 3.28 — Fix: los números (valores) de las gráficas ya no dependen del CDN de datalabels; se dibujan con un plugin propio (EtiquetasValores). Anterior 3.27 — "N° Etiqueta" pasa a llamarse "Código de barras" (detalle, ficha copiada, Excel y edición). Anterior 3.26 — foto y PDF del mismo tamaño (300px). Anterior 3.25 — foto en la columna derecha (sobre el PDF), sin alargar el modal. Anterior 3.24 — rótulo OTM + equipo bajo la foto. Anterior 3.23 | La foto llega en __foto_url__ desde el Apps Script v3.3. Anterior 3.21 | Noviembre 2026 — Foto del equipo en el detalle de la OTM (campo foto / __foto_url__). Anterior 3.20 — Fix edición de insumos:
+  Versión: 3.30 — Botón "En Garantía": filtra las OTMs según la columna T "EN GARANTÍA" del Sheet (pregunta del formulario). Se muestra 🛡️ en la tabla, campo "En garantía" en detalle/ficha/Excel y selector Sí/No en la edición. Anterior 3.29 — Estado "Para Baja" renombrado a "Recomendado para Reposición" (código Rp del Sheet). Anterior 3.28 — Fix: los números (valores) de las gráficas ya no dependen del CDN de datalabels; se dibujan con un plugin propio (EtiquetasValores). Anterior 3.27 — "N° Etiqueta" pasa a llamarse "Código de barras" (detalle, ficha copiada, Excel y edición). Anterior 3.26 — foto y PDF del mismo tamaño (300px). Anterior 3.25 — foto en la columna derecha (sobre el PDF), sin alargar el modal. Anterior 3.24 — rótulo OTM + equipo bajo la foto. Anterior 3.23 | La foto llega en __foto_url__ desde el Apps Script v3.3. Anterior 3.21 | Noviembre 2026 — Foto del equipo en el detalle de la OTM (campo foto / __foto_url__). Anterior 3.20 — Fix edición de insumos:
    · openEdit carga insumos desde movimientos o, si no hay, desde la ficha (insumoDesc)
    · buscador de catálogo reintenta la carga si estaba vacío
    · insumoDesc se guarda en formato "código - descripción x cantidad"
@@ -600,6 +600,15 @@ function verificarAcceso() {
   </button>
 </div>
 
+<button id="btn-garantia" onclick="toggleFiltroGarantia()" title="Ver solo OTMs de equipos en garantía"
+        style="background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);color:#fff;
+               border-radius:8px;padding:6px 13px;font-size:12px;font-weight:600;cursor:pointer;
+               display:flex;align-items:center;gap:6px;margin-right:10px;font-family:inherit;
+               transition:background .15s">
+  <span style="font-size:13px">🛡️</span>
+  <span>En Garantía</span>
+</button>
+
 <button onclick="window.open('https://docs.google.com/spreadsheets/d/1fQ41kQaaDWZ4mtJ2lx7DkJdWkppbj7mewh5qB-Vf--o/edit?usp=sharing', '_blank')" title="Abrir base de actualización de equipos biomédicos"
         style="background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);color:#fff;
                border-radius:8px;padding:6px 13px;font-size:12px;font-weight:600;cursor:pointer;
@@ -1019,6 +1028,7 @@ const SHEET_URL   = "https://script.google.com/macros/s/AKfycbx0D95N7M9XeXyx76g7
 const SHEET_XLSX_URL = "https://docs.google.com/spreadsheets/d/1wjz8_z0XKa_B0ujPQ4CKTKnNoUxMiXdRzjBo1GIhJcc/edit?gid=949223292#gid=949223292";
 const PDF_FOLDER_ID = "1eJUBvy7CKa8S1lHE25AlGHR9U4sdxK6U";  // carpeta Drive con los PDFs
 let ALL = [];
+let SOLO_GARANTIA = false;   // v3.30 — filtro del botón "En Garantía"
 const rowsPerPage = 15;
 
 // ══════════════════════════════════════════════════════════════
@@ -1069,6 +1079,16 @@ function mesNombre(iso){if(!iso)return'';const[y,m]=iso.split('-');return`${MES_
     return `SEMANA ${String(week).padStart(2,'0')} - ${d.getFullYear()}`;
 }
 function limpiar(v){return(v!==null&&v!==undefined&&String(v).trim()!==''&&String(v).trim()!=='undefined')?String(v).trim():'';}
+
+// v3.30 — Convierte lo que haya en la columna T ("EN GARANTÍA") a 'SI' / 'NO'
+function normGarantia(v) {
+  const s = String(v ?? '').trim().toUpperCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (!s) return 'NO';
+  if (/^(NO|SIN|0|FALSE|NINGUNA)\b/.test(s)) return 'NO';
+  if (/^(SI|S|1|TRUE|EN GARANTIA|CON GARANTIA|VIGENTE)\b/.test(s) || s.includes('GARANTIA')) return 'SI';
+  return 'NO';
+}
 
 // ══════════════════════════════════════════════════════════════
 //  TIEMPO REAL
@@ -1195,6 +1215,13 @@ async function cargarDatosDesdeDrive(manual = false) {
                 estado:normEstado(buscar('ESTADO FUNCIONAL FINAL DEL BIEN:','ESTADO FUNCIONAL','ESTADO FUNC','estado')),
                 usoInsumo: (buscar('USO DE INSUMO','USO INSUMO','¿SE USÓ INSUMO?','SE USO INSUMO','Columna 1') || 'NO').toUpperCase(),
                 insumoDesc: buscar('DESCRIPCION DE INSUMOS','DESCRIPCIÓN DE INSUMOS','DESCRIPCION INSUMO','DESCRIPCION DE INSUMO','Columna 2'),
+                // v3.30 — columna T "EN GARANTÍA" (pregunta del formulario)
+                garantia: normGarantia((() => {
+                    const kg = keysItem.find(k => /garant/i.test(k));
+                    if (kg && String(item[kg] ?? '').trim() !== '') return item[kg];
+                    const kT = keysItem[19];                       // respaldo: columna T
+                    return (kT && !/^__/.test(kT)) ? item[kT] : '';
+                })()),
                 ejec:  buscar('EJECUTOR DEL MANTENIMIENTO:','EJECUTOR','ejecutor'),
                 obs:   buscar('OBSERVACIONES DEL MANTENIMIENTO:','OBSERVAC','observac').slice(0,220),
                 foto: (()=>{
@@ -1524,6 +1551,7 @@ function applyFilters() {
     if (excludeField !== 'ejec'   && ejecs.length  && !ejecs.includes(r.ejec))     return false;
     if (excludeField !== 'pdf'    && pdfFilt       && r.tienePdf !== pdfFilt)      return false;
     if (excludeField !== 'insumo' && insumoFilt    && r.usoInsumo !== insumoFilt)  return false;
+    if (excludeField !== 'garantia' && SOLO_GARANTIA && r.garantia !== 'SI')       return false;
     return true;
   });
 
@@ -1596,6 +1624,28 @@ function sincronizarBotonInsumos() {
 }
 
 /* ════════════════════════════════════════════════════════════
+   BOTÓN "EN GARANTÍA"  (v3.30)
+════════════════════════════════════════════════════════════ */
+function toggleFiltroGarantia() {
+  SOLO_GARANTIA = !SOLO_GARANTIA;
+  applyFilters();
+  document.querySelector('.main')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function sincronizarBotonGarantia() {
+  const btn = document.getElementById('btn-garantia');
+  if (!btn) return;
+  if (SOLO_GARANTIA) {
+    btn.style.background = '#16a34a';
+    btn.style.borderColor = '#16a34a';
+    btn.innerHTML = '<span style="font-size:13px">✔</span><span>En Garantía (' + filtered.length + ')</span>';
+  } else {
+    btn.style.background = 'rgba(255,255,255,.12)';
+    btn.style.borderColor = 'rgba(255,255,255,.25)';
+    btn.innerHTML = '<span style="font-size:13px">🛡️</span><span>En Garantía</span>';
+  }
+}
+
+/* ════════════════════════════════════════════════════════════
    LIMPIAR TODOS LOS FILTROS
 ════════════════════════════════════════════════════════════ */
 function clearAll() {
@@ -1607,6 +1657,7 @@ function clearAll() {
   if (pdfEl) pdfEl.value = '';
   const insumoEl = document.getElementById('f-insumo');
   if (insumoEl) insumoEl.value = '';
+  SOLO_GARANTIA = false;
   ['f-estab','f-mes','f-semana','f-serv','f-tipo','f-estado','f-ejec'].forEach(id => msClear(id));
   filtered = [...ALL];
   page = 1;
@@ -1614,6 +1665,7 @@ function clearAll() {
   renderKPIs();
   renderTable();
   sincronizarBotonInsumos();
+  sincronizarBotonGarantia();
 }
 
 /* ════════════════════════════════════════════════════════════
@@ -1632,6 +1684,7 @@ function renderTags() {
     if (vals.length === 1) tags += `<span class="tag">${lbl}: <b>${vals[0]}</b> <span class="tag-x" onclick="msClear('${id}')">✕</span></span>`;
     else if (vals.length > 1) tags += `<span class="tag">${lbl}: <b>${vals.length} seleccionados</b> <span class="tag-x" onclick="msClear('${id}')">✕</span></span>`;
   });
+  if (SOLO_GARANTIA) tags += `<span class="tag">En garantía: <b>Sí</b> <span class="tag-x" onclick="toggleFiltroGarantia()">✕</span></span>`;
   document.getElementById('tags').innerHTML = tags;
 }
 function clearTextFilter(id) { document.getElementById(id).value=''; applyFilters(); }
@@ -1764,6 +1817,7 @@ function exportarExcel() {
     'Serie'              : r.serie,
     'Tipo Mantenimiento' : r.tipo,
     'Estado Funcional'   : r.estado,
+    'En Garantía'        : r.garantia === 'SI' ? 'Sí' : 'No',
     'Ejecutor'           : r.ejec,
     'PDF Adjunto'        : r.tienePdf === 'SI' ? 'Sí' : 'No',
     'Uso de Insumo'      : r.usoInsumo === 'SI' ? 'Sí' : 'No',
@@ -1775,7 +1829,7 @@ function exportarExcel() {
   ws['!cols'] = [
     {wch:10},{wch:12},{wch:14},{wch:34},{wch:22},{wch:14},
     {wch:30},{wch:16},{wch:16},{wch:16},{wch:16},{wch:26},
-    {wch:20},{wch:12},{wch:12},{wch:36},{wch:45}
+    {wch:20},{wch:12},{wch:12},{wch:12},{wch:36},{wch:45}
   ];
 
   const wb = XLSX.utils.book_new();
@@ -1814,7 +1868,7 @@ function renderTable() {
         <td style="white-space:nowrap;font-size:11px">${r.mes_n || '—'}</td>
         <td title="${r.estab}">${r.estab || '—'}</td>
         <td title="${r.serv}">${r.serv || '—'}</td>
-        <td title="${r.equipo}" style="font-weight:600;color:#0d2b5e">${r.equipo || '—'}</td>
+        <td title="${r.equipo}" style="font-weight:600;color:#0d2b5e">${r.garantia === 'SI' ? '🛡️ ' : ''}${r.equipo || '—'}</td>
         <td>${r.marca || '—'}</td>
         <td>${bPdf(r)}</td>
         <td>${bTipo(r.tipo)}</td>
@@ -1927,6 +1981,7 @@ function camposFichaOTM(r) {
     ['Código de barras', r.etiq], ['Equipo', r.equipo],
     ['Marca', r.marca], ['Modelo', r.modelo], ['Serie', r.serie],
     ['Tipo Mantenimiento', r.tipo], ['Estado Funcional', r.estado],
+    ['En garantía', r.garantia === 'SI' ? 'Sí' : 'No'],
     ['Uso de Insumo', r.usoInsumo === 'SI' ? 'Sí' : 'No'],
     ['Descripción de Insumos', r.usoInsumo === 'SI' ? (r.insumoDesc || '—') : '—'],
     ['Ejecutor', r.ejec], ['Observaciones', r.obs],
@@ -2049,6 +2104,7 @@ function showDetail(id) {
     ['Código de barras', r.etiq], ['Equipo', r.equipo],
     ['Marca', r.marca], ['Modelo', r.modelo], ['Serie', r.serie],
     ['Tipo Mantenimiento', r.tipo], ['Estado Funcional', r.estado],
+    ['En garantía', r.garantia === 'SI' ? '🛡️ Sí' : 'No'],
     ['Uso de Insumo', r.usoInsumo === 'SI' ? 'Sí' : 'No'],
     ['Descripción de Insumos', r.usoInsumo === 'SI' ? (r.insumoDesc || '—') : '—'],
     ['Ejecutor', r.ejec], ['Observaciones', r.obs],
@@ -2950,6 +3006,13 @@ clearAll = function() {
           <option>WAGNER ROJAS</option>
         </select>
       </div>
+      <div>
+        <label class="edit-lbl">🛡️ En garantía</label>
+        <select class="edit-inp" id="edit-garantia">
+          <option value="NO">No</option>
+          <option value="SI">Sí</option>
+        </select>
+      </div>
       <div class="full" id="edit-insumos-wrap">
         <label class="edit-lbl">🧰 Insumos Usados <span id="edit-insumo-badge" style="text-transform:none;font-weight:700;padding:1px 8px;border-radius:10px;font-size:10px;background:#fee2e2;color:#7f1d1d;margin-left:4px;">NO</span></label>
         <div style="position:relative;">
@@ -3601,6 +3664,7 @@ async function openEdit(id) {
   setSelectVal('edit-tipo',   r.tipo);
   setSelectVal('edit-estado', r.estado);
   setSelectVal('edit-ejec',   r.ejec);
+  setSelectVal('edit-garantia', r.garantia || 'NO');
 
   const msgEl = document.getElementById('edit-msg');
   msgEl.className = 'edit-msg';
@@ -3685,6 +3749,7 @@ async function guardarEdicion() {
     tipo:    document.getElementById('edit-tipo').value,
     estado:  document.getElementById('edit-estado').value,
     ejec:    document.getElementById('edit-ejec').value,
+    garantia: document.getElementById('edit-garantia').value,
     obs:     document.getElementById('edit-obs').value.trim(),
     insumos: editingInsumos.map(i => ({ codigo: i.codigo, descripcion: i.descripcion, cantidad: i.cantidad })),
   };
@@ -3719,6 +3784,7 @@ async function guardarEdicion() {
         r.tipo   = payload.tipo;
         r.estado = payload.estado;
         r.ejec   = payload.ejec;
+        r.garantia = payload.garantia;
         r.obs    = payload.obs;
         r.usoInsumo  = payload.insumos.length ? 'SI' : 'NO';
         // v3.20 — formato "código - descripción x cantidad" (el mismo que lee el informe de consumo)
@@ -3819,5 +3885,9 @@ async function ejecutarEliminar() {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { closeEdit(); closeConfirm(); closeInformeModal(); }
 });
+
+// v3.30 — Mantener sincronizado el botón "En Garantía" cada vez que se aplican/limpian filtros
+const _applyG = applyFilters;
+applyFilters = function () { _applyG(); sincronizarBotonGarantia(); };
 </script>
 </body></html>
